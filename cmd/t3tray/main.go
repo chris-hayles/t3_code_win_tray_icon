@@ -18,7 +18,7 @@ import (
 )
 
 func main() {
-	mtx, ok := winutil.TrySingleInstance("T3ServeTray")
+	mtx, ok := winutil.TryTrayInstance()
 	if !ok {
 		os.Exit(0)
 	}

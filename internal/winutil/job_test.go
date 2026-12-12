@@ -53,7 +53,7 @@ func TestTerminateAndWait_DrainsPing(t *testing.T) {
 	}
 	defer job.Close()
 
-	_, proc, err := StartHiddenCmdWithJob(`/d /c ping -n 30 127.0.0.1`, t.TempDir(), job, nil, nil)
+	_, proc, err := StartHiddenCmdWithJob(`/d /c ping -n 30 127.0.0.1`, t.TempDir(), nil, job, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

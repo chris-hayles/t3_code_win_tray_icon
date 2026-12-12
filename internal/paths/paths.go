@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func UserProfile() string {
@@ -29,8 +30,37 @@ func DesktopSettingsJSON() string {
 	return filepath.Join(UserProfile(), ".t3", "userdata", "desktop-settings.json")
 }
 
+// TrayBaseName is the single-instance mutex name and the log directory name.
+// T3TRAY_INSTANCE, when it is a token of letters, digits, `.`, `_`, or `-`,
+// suffixes that name so a test tray can run beside the user's tray.
+func TrayBaseName() string {
+	name := "T3ServeTray"
+	if id := trayInstanceID(); id != "" {
+		name += "-" + id
+	}
+	return name
+}
+
+func trayInstanceID() string {
+	id := strings.TrimSpace(os.Getenv("T3TRAY_INSTANCE"))
+	if id == "" {
+		return ""
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '.' || r == '_' || r == '-':
+		default:
+			return ""
+		}
+	}
+	return id
+}
+
 func TrayDataDir() string {
-	return filepath.Join(LocalAppData(), "T3ServeTray")
+	return filepath.Join(LocalAppData(), TrayBaseName())
 }
 
 func ServeLog() string {

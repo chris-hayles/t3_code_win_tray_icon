@@ -77,6 +77,9 @@ type Supervisor struct {
 
 	// Seams for tests; nil means the real implementation.
 	hooks *loopHooks
+
+	// freshEnv overrides the registry environment read in tests.
+	freshEnv func(overlay map[string]string) ([]string, error)
 }
 
 // loopHooks replaces the process-touching steps of the restart loop in tests.
@@ -397,6 +400,30 @@ func (s *Supervisor) startOnce() bool {
 	return false
 }
 
+// ServeEnvBlock loads a fresh user environment for t3 serve and t3 pair.
+// On failure it logs the fallback line and returns nil so CreateProcess inherits.
+// The log never includes variable names or values.
+func (s *Supervisor) ServeEnvBlock() []uint16 {
+	env, err := s.loadFreshEnv(winutil.TrayEnvOverlay())
+	var block []uint16
+	if err == nil {
+		block, err = winutil.EnvironmentBlock(env)
+	}
+	if err != nil {
+		s.writeSup(fmt.Sprintf("serve env: inherited (%s)", err.Error()))
+		return nil
+	}
+	s.writeSup("serve env: fresh")
+	return block
+}
+
+func (s *Supervisor) loadFreshEnv(overlay map[string]string) ([]string, error) {
+	if s.freshEnv != nil {
+		return s.freshEnv(overlay)
+	}
+	return winutil.FreshUserEnvironment(overlay)
+}
+
 func (s *Supervisor) spawnServer() (jobTree, int, *os.File, bool) {
 	if s.hooks != nil && (s.hooks.newJob != nil || s.hooks.spawn != nil) {
 		return s.spawnServerHook()
@@ -412,7 +439,7 @@ func (s *Supervisor) spawnServer() (jobTree, int, *os.File, bool) {
 		return nil, 0, nil, false
 	}
 	cmdArgs := cmdquote.WindowsCmdQuoted(s.t3CmdPath(), paths.ServeArgs)
-	pid, proc, err := winutil.StartHiddenCmdWithJob(cmdArgs, paths.UserProfile(), job, serveLog, serveLog)
+	pid, proc, err := winutil.StartHiddenCmdWithJob(cmdArgs, paths.UserProfile(), s.ServeEnvBlock(), job, serveLog, serveLog)
 	if err != nil {
 		_ = serveLog.Close()
 		_ = job.Close()

@@ -63,7 +63,7 @@ func RunAttachFlow(sup *supervisor.Supervisor) error {
 		winutil.MessageBoxOK("T3 Serve Tray", "Timed out waiting for the tray server on 127.0.0.1.")
 		return err
 	}
-	_, link, err := mintPairLink()
+	_, link, err := mintPairLink(sup)
 	if err != nil {
 		winutil.MessageBoxOK("T3 Serve Tray", err.Error())
 		return err
@@ -89,7 +89,7 @@ func CopyPairingLink(sup *supervisor.Supervisor) error {
 			return err
 		}
 	}
-	pairURL, appLink, err := mintPairLink()
+	pairURL, appLink, err := mintPairLink(sup)
 	if err != nil {
 		winutil.MessageBoxOK("T3 Serve Tray", err.Error())
 		return err
@@ -113,9 +113,9 @@ func CopyPairingLink(sup *supervisor.Supervisor) error {
 	return nil
 }
 
-func mintPairLink() (string, string, error) {
+func mintPairLink(sup *supervisor.Supervisor) (string, string, error) {
 	pairArgs := cmdquote.WindowsCmdQuoted(paths.T3Cmd(), `pair --label "This PC"`)
-	out, code, err := winutil.RunHiddenCapture(pairArgs, paths.UserProfile())
+	out, code, err := winutil.RunHiddenCapture(pairArgs, paths.UserProfile(), sup.ServeEnvBlock())
 	if err != nil {
 		return "", "", fmt.Errorf("could not run t3 pair")
 	}

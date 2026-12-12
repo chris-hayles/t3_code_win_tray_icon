@@ -11,6 +11,7 @@ Windows-only Go tray app that supervises a loopback `t3 serve`. No CGO. The inst
 
 ## Easy to get wrong
 
+- `T3TRAY_INSTANCE` is a test-only setting. A value made of letters, digits, `.`, `_`, or `-` renames the single-instance mutex and `%LOCALAPPDATA%\T3ServeTray` to `T3ServeTray-<value>`. An isolated run sets that variable, a temporary `USERPROFILE`, a temporary `LOCALAPPDATA`, and a stub `t3.cmd` whose quoted `.exe` is a copy of a harmless executable in the temp directory. During that run, leave **Open T3 Code**, **Use this server in T3 Code…**, and **Run at startup** unused.
 - `WindowsCmdQuoted` wraps the command in an extra quote pair because `cmd.exe /c` strips one leading and one trailing quote. `pair --label "This PC"` must stay one argument. A broken quote makes `t3 pair` exit with `Unexpected positional argument`.
 - The job object must use `windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION` with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. A smaller struct does not set the flag. Do not allow breakaway. The tray process itself stays out of the job.
 - Handles given to `CreateProcess` as stdio must be inheritable. Stdin is `\\.\NUL`. A capture pipe's read end must not be inherited.
