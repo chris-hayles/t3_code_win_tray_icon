@@ -4,6 +4,7 @@ package updatebusy
 
 import (
 	"strings"
+	"time"
 
 	"github.com/shirou/gopsutil/v3/process"
 )
@@ -38,7 +39,24 @@ func DefaultList() ([]Proc, error) {
 	return out, nil
 }
 
+// ProcessCreateTime reads one process creation time.
+// Callers use it only after the exe path matches the desktop exe.
+func ProcessCreateTime(pid int32) (time.Time, bool) {
+	if pid <= 0 {
+		return time.Time{}, false
+	}
+	p, err := process.NewProcess(pid)
+	if err != nil {
+		return time.Time{}, false
+	}
+	ms, err := p.CreateTime()
+	if err != nil || ms <= 0 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(ms), true
+}
+
 // NewDetector returns a detector wired to the live process list.
 func NewDetector() *Detector {
-	return &Detector{List: DefaultList}
+	return &Detector{List: DefaultList, CreateTime: ProcessCreateTime}
 }
