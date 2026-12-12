@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -61,24 +62,13 @@ func readProcessTokenEnviron() ([]string, error) {
 // T3CODE_HOME stays when the tray did not set one.
 func ApplyEnvOverlay(base []string, overlay map[string]string) []string {
 	out := dedupeEnv(base)
-	index := make(map[string]int, len(out)+len(overlay))
-	for i, entry := range out {
-		index[strings.ToUpper(envKey(entry))] = i
-	}
 	keys := make([]string, 0, len(overlay))
 	for k := range overlay {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		entry := k + "=" + overlay[k]
-		uk := strings.ToUpper(k)
-		if i, ok := index[uk]; ok {
-			out[i] = entry
-			continue
-		}
-		index[uk] = len(out)
-		out = append(out, entry)
+		out = putEnv(out, k+"="+overlay[k])
 	}
 	return out
 }
@@ -111,39 +101,61 @@ func EnvironmentBlock(env []string) ([]uint16, error) {
 	return block, nil
 }
 
-// envNameLess orders variable names the way Windows sorts an environment
-// block: case-insensitive, by UTF-16 code unit, on the name alone. Go's string
-// comparison works on UTF-8 bytes, which disagrees with UTF-16 for characters
-// above U+FFFF versus U+E000-U+FFFF.
+var procCompareStringOrdinal = windows.NewLazySystemDLL("kernel32.dll").NewProc("CompareStringOrdinal")
+
+// compareEnvNames compares variable names exactly as Windows does for an
+// environment block: CompareStringOrdinal with bIgnoreCase. Go's
+// strings.ToUpper and UTF-8 byte order both disagree with it for some
+// non-ASCII names, so sorting and duplicate matching both go through here.
+// It returns -1, 0 or 1.
+func compareEnvNames(a, b string) int {
+	ua := utf16.Encode([]rune(a))
+	ub := utf16.Encode([]rune(b))
+	var pa, pb *uint16
+	if len(ua) > 0 {
+		pa = &ua[0]
+	}
+	if len(ub) > 0 {
+		pb = &ub[0]
+	}
+	r, _, _ := procCompareStringOrdinal.Call(
+		uintptr(unsafe.Pointer(pa)), uintptr(len(ua)),
+		uintptr(unsafe.Pointer(pb)), uintptr(len(ub)), 1)
+	// CSTR_LESS_THAN=1, CSTR_EQUAL=2, CSTR_GREATER_THAN=3; 0 means failure,
+	// which only happens on invalid arguments. Fall back to code-unit order.
+	if r >= 1 && r <= 3 {
+		return int(r) - 2
+	}
+	return strings.Compare(a, b)
+}
+
 func envNameLess(a, b string) bool {
-	ua := utf16Upper(a)
-	ub := utf16Upper(b)
-	for i := 0; i < len(ua) && i < len(ub); i++ {
-		if ua[i] != ub[i] {
-			return ua[i] < ub[i]
+	return compareEnvNames(a, b) < 0
+}
+
+// putEnv replaces the entry whose name matches entry's (Windows rules) or
+// appends it.
+func putEnv(env []string, entry string) []string {
+	key := envKey(entry)
+	for i, existing := range env {
+		if compareEnvNames(envKey(existing), key) == 0 {
+			env[i] = entry
+			return env
 		}
 	}
-	return len(ua) < len(ub)
+	return append(env, entry)
 }
 
-func utf16Upper(s string) []uint16 {
-	return utf16.Encode([]rune(strings.ToUpper(s)))
-}
-
+// dedupeEnv collapses entries with the same name (Windows rules) to the last
+// value, keeping first-seen order. Environments are small, so the quadratic
+// scan is fine.
 func dedupeEnv(env []string) []string {
 	out := make([]string, 0, len(env))
-	index := make(map[string]int, len(env))
 	for _, entry := range env {
 		if entry == "" {
 			continue
 		}
-		uk := strings.ToUpper(envKey(entry))
-		if i, ok := index[uk]; ok {
-			out[i] = entry
-			continue
-		}
-		index[uk] = len(out)
-		out = append(out, entry)
+		out = putEnv(out, entry)
 	}
 	return out
 }

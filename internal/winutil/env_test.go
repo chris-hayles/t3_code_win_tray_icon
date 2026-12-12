@@ -230,3 +230,31 @@ func splitBlock(block []uint16) []string {
 	}
 	return out
 }
+
+// Go's strings.ToUpper disagrees with Windows ordinal ignore-case for some
+// names: "ı" (U+0131) uppercases to "I" in Go but not in Windows, and Go folds
+// "µ" (U+00B5) and "Μ" (U+039C) together where Windows keeps them distinct.
+func TestEnvironmentBlock_UsesWindowsCaseRules(t *testing.T) {
+	dotless := "X\u0131"
+	block, err := EnvironmentBlock([]string{dotless + "=1", "XJ=2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range splitBlock(block) {
+		names = append(names, envKey(entry))
+	}
+	if len(names) != 2 || names[0] != "XJ" || names[1] != dotless {
+		t.Fatalf("names = %q, want [XJ %q]", names, dotless)
+	}
+
+	micro, mu := "X\u00b5", "X\u039c"
+	out := ApplyEnvOverlay([]string{micro + "=1", mu + "=2"}, nil)
+	if len(out) != 2 {
+		t.Fatalf("distinct names collapsed: %q", out)
+	}
+	out = ApplyEnvOverlay([]string{"Path=a", "PATH=b", "UserProfile=c"}, map[string]string{"USERPROFILE": "d"})
+	if len(out) != 2 || out[0] != "PATH=b" || out[1] != "USERPROFILE=d" {
+		t.Fatalf("ascii case folding = %q", out)
+	}
+}
