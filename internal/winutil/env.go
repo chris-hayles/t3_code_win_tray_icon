@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
@@ -89,8 +90,8 @@ func ApplyEnvOverlay(base []string, overlay map[string]string) []string {
 // inherit.
 func EnvironmentBlock(env []string) ([]uint16, error) {
 	entries := dedupeEnv(env)
-	sort.Slice(entries, func(i, j int) bool {
-		return strings.ToUpper(entries[i]) < strings.ToUpper(entries[j])
+	sort.SliceStable(entries, func(i, j int) bool {
+		return envNameLess(envKey(entries[i]), envKey(entries[j]))
 	})
 	if len(entries) == 0 {
 		return []uint16{0, 0}, nil
@@ -108,6 +109,25 @@ func EnvironmentBlock(env []string) ([]uint16, error) {
 	}
 	block = append(block, 0)
 	return block, nil
+}
+
+// envNameLess orders variable names the way Windows sorts an environment
+// block: case-insensitive, by UTF-16 code unit, on the name alone. Go's string
+// comparison works on UTF-8 bytes, which disagrees with UTF-16 for characters
+// above U+FFFF versus U+E000-U+FFFF.
+func envNameLess(a, b string) bool {
+	ua := utf16Upper(a)
+	ub := utf16Upper(b)
+	for i := 0; i < len(ua) && i < len(ub); i++ {
+		if ua[i] != ub[i] {
+			return ua[i] < ub[i]
+		}
+	}
+	return len(ua) < len(ub)
+}
+
+func utf16Upper(s string) []uint16 {
+	return utf16.Encode([]rune(strings.ToUpper(s)))
 }
 
 func dedupeEnv(env []string) []string {

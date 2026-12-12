@@ -3,7 +3,6 @@ package paths
 import (
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 func UserProfile() string {
@@ -42,7 +41,9 @@ func TrayBaseName() string {
 }
 
 func trayInstanceID() string {
-	id := strings.TrimSpace(os.Getenv("T3TRAY_INSTANCE"))
+	// Validate the raw value: whitespace is outside the allowed set, so " test "
+	// keeps the production name rather than being trimmed into a valid one.
+	id := os.Getenv("T3TRAY_INSTANCE")
 	if id == "" {
 		return ""
 	}

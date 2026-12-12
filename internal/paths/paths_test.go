@@ -18,6 +18,11 @@ func TestTrayDataDir_InstanceSuffix(t *testing.T) {
 	}
 
 	t.Setenv("T3TRAY_INSTANCE", " test ")
+	if got, want := TrayBaseName(), "T3ServeTray"; got != want {
+		t.Fatalf("whitespace instance base = %s", got)
+	}
+
+	t.Setenv("T3TRAY_INSTANCE", "test")
 	if got, want := TrayBaseName(), "T3ServeTray-test"; got != want {
 		t.Fatalf("base = %s", got)
 	}

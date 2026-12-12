@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestEnvironmentBlock_SortedDoubleNUL(t *testing.T) {
@@ -172,4 +175,58 @@ func lookupEnv(env []string, key string) (string, bool) {
 		return entry[len(k)+1:], true
 	}
 	return "", false
+}
+
+// Windows sorts environment names by uppercase UTF-16 code unit. Go's UTF-8
+// string order disagrees for U+10000 (surrogates 0xD800...) versus U+E000, and
+// a name must sort before a longer name it prefixes even when '=' sorts after
+// the next character ("A" before "A-B").
+func TestEnvironmentBlock_SortsLikeWindowsOrdinal(t *testing.T) {
+	high := "X\U00010000"
+	priv := "X"
+	env := []string{priv + "=2", high + "=1", "A-B=4", "A=3", "b=5"}
+	block, err := EnvironmentBlock(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range splitBlock(block) {
+		names = append(names, envKey(entry))
+	}
+	want := []string{"A", "A-B", "b", high, priv}
+	if len(names) != len(want) {
+		t.Fatalf("names = %q, want %q", names, want)
+	}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("names = %q, want %q", names, want)
+		}
+	}
+	compare := windows.NewLazySystemDLL("kernel32.dll").NewProc("CompareStringOrdinal")
+	for i := 0; i+1 < len(names); i++ {
+		a, _ := windows.UTF16FromString(names[i])
+		b, _ := windows.UTF16FromString(names[i+1])
+		r, _, _ := compare.Call(
+			uintptr(unsafe.Pointer(&a[0])), uintptr(len(a)-1),
+			uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)-1), 1)
+		if r != 1 { // CSTR_LESS_THAN
+			t.Fatalf("CompareStringOrdinal(%q, %q) = %d, want 1", names[i], names[i+1], r)
+		}
+	}
+}
+
+func splitBlock(block []uint16) []string {
+	var out []string
+	start := 0
+	for i, c := range block {
+		if c != 0 {
+			continue
+		}
+		if i == start {
+			break
+		}
+		out = append(out, windows.UTF16ToString(block[start:i]))
+		start = i + 1
+	}
+	return out
 }
