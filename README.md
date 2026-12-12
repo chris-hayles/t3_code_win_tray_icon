@@ -28,7 +28,7 @@ The NSIS installer does **not** change T3 Code settings. The tray icon is the T3
 
 ## Install
 
-Build `dist\T3ServeTray-setup.exe`, then run it. The setup is per-user and does not ask for administrator rights. It installs to `%LOCALAPPDATA%\Programs\T3ServeTray`, adds a Startup shortcut, and leaves `%LOCALAPPDATA%\T3ServeTray` logs and `~\.t3` in place on uninstall.
+Build `dist\T3ServeTray-setup.exe`, then run it. The setup is per-user and does not ask for administrator rights. It installs to `%LOCALAPPDATA%\Programs\T3ServeTray`, adds a Startup shortcut, and leaves `%LOCALAPPDATA%\T3ServeTray` logs and `~\.t3` in place on uninstall. To upgrade, run the new setup with the tray still running. Setup closes the tray installed in that folder, which stops the server it started, replaces the exe, and starts the tray again. Uninstall also closes the tray first.
 
 ## Build
 
