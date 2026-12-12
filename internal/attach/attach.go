@@ -3,6 +3,7 @@
 package attach
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -45,9 +46,8 @@ func RunAttachFlow(sup *supervisor.Supervisor) error {
 	}
 	if desktopServerPID > 0 {
 		if err := waitForPIDExit(desktopServerPID, 20*time.Second); err != nil {
-			msg := "The desktop server is still running; not changing settings."
-			winutil.MessageBoxOK("T3 Serve Tray", msg)
-			return fmt.Errorf(msg)
+			winutil.MessageBoxOK("T3 Serve Tray", "The desktop server is still running; not changing settings.")
+			return errors.New("desktop server is still running; not changing settings")
 		}
 	}
 	if st, _, _ := ownership.ClassifyFile(paths.ServerRuntimeJSON(), winutil.ProcessAlive, sup.IsOwnedPID); st == ownership.Foreign {
@@ -63,7 +63,7 @@ func RunAttachFlow(sup *supervisor.Supervisor) error {
 		winutil.MessageBoxOK("T3 Serve Tray", "Timed out waiting for the tray server on 127.0.0.1.")
 		return err
 	}
-	_, link, err := mintPairLink()
+	_, link, err := mintPairLink(sup)
 	if err != nil {
 		winutil.MessageBoxOK("T3 Serve Tray", err.Error())
 		return err
@@ -89,7 +89,7 @@ func CopyPairingLink(sup *supervisor.Supervisor) error {
 			return err
 		}
 	}
-	pairURL, appLink, err := mintPairLink()
+	pairURL, appLink, err := mintPairLink(sup)
 	if err != nil {
 		winutil.MessageBoxOK("T3 Serve Tray", err.Error())
 		return err
@@ -113,9 +113,9 @@ func CopyPairingLink(sup *supervisor.Supervisor) error {
 	return nil
 }
 
-func mintPairLink() (string, string, error) {
+func mintPairLink(sup *supervisor.Supervisor) (string, string, error) {
 	pairArgs := cmdquote.WindowsCmdQuoted(paths.T3Cmd(), `pair --label "This PC"`)
-	out, code, err := winutil.RunHiddenCapture(pairArgs, paths.UserProfile())
+	out, code, err := winutil.RunHiddenCapture(pairArgs, paths.UserProfile(), sup.ServeEnvBlock())
 	if err != nil {
 		return "", "", fmt.Errorf("could not run t3 pair")
 	}

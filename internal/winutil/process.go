@@ -5,6 +5,7 @@ package winutil
 import (
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -17,48 +18,18 @@ const (
 	createUnicodeEnv = 0x00000400
 )
 
-// StartHiddenCmdWithJob runs cmd suspended, assigns to job, resumes primary thread.
-func StartHiddenCmdWithJob(cmdArgs, workDir string, job *Job, stdout, stderr *os.File) (pid int, proc windows.Handle, err error) {
-	cmdLine := `"` + comspec() + `" ` + cmdArgs
-	cmdLine16, err := windows.UTF16PtrFromString(cmdLine)
-	if err != nil {
-		return 0, 0, err
-	}
-	var wd16 *uint16
-	if workDir != "" {
-		wd16, _ = windows.UTF16PtrFromString(workDir)
-	}
-	var si windows.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	si.Flags = windows.STARTF_USESHOWWINDOW | windows.STARTF_USESTDHANDLES
-	si.ShowWindow = windows.SW_HIDE
-	nul, err := openInheritableNUL()
-	if err != nil {
-		return 0, 0, err
-	}
-	defer windows.CloseHandle(nul)
-	si.StdInput = nul
+// StartHiddenCmdWithJob runs cmd suspended, assigns it to job, and resumes the
+// primary thread. envBlock nil inherits the parent environment. A non-nil
+// block is the UTF-16 block from EnvironmentBlock.
+func StartHiddenCmdWithJob(cmdArgs, workDir string, envBlock []uint16, job *Job, stdout, stderr *os.File) (pid int, proc windows.Handle, err error) {
+	var outH, errH windows.Handle
 	if stdout != nil {
-		si.StdOutput = windows.Handle(stdout.Fd())
-		if err := makeInheritable(si.StdOutput); err != nil {
-			return 0, 0, err
-		}
+		outH = windows.Handle(stdout.Fd())
 	}
 	if stderr != nil {
-		si.StdErr = windows.Handle(stderr.Fd())
-		if err := makeInheritable(si.StdErr); err != nil {
-			return 0, 0, err
-		}
+		errH = windows.Handle(stderr.Fd())
 	}
-	if si.StdOutput == 0 {
-		si.StdOutput = nul
-	}
-	if si.StdErr == 0 {
-		si.StdErr = nul
-	}
-	flags := uint32(createNoWindow | createUnicodeEnv | createSuspended)
-	var pi windows.ProcessInformation
-	err = windows.CreateProcess(nil, cmdLine16, nil, nil, true, flags, nil, wd16, &si, &pi)
+	pi, err := startHiddenProcess(cmdArgs, workDir, envBlock, outH, errH, createSuspended)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -81,6 +52,64 @@ func StartHiddenCmdWithJob(cmdArgs, workDir string, job *Job, stdout, stderr *os
 	}
 	windows.CloseHandle(pi.Thread)
 	return int(pi.ProcessId), pi.Process, nil
+}
+
+// startHiddenProcess runs cmd.exe hidden. envBlock nil inherits the parent
+// environment. stdin is an inheritable \\.\NUL. A zero stdout or stderr uses
+// that same NUL handle. A caller that captures output must clear
+// HANDLE_FLAG_INHERIT on the pipe's read end before calling. extraFlags are
+// OR'd with CREATE_NO_WINDOW and CREATE_UNICODE_ENVIRONMENT.
+func startHiddenProcess(cmdArgs, workDir string, envBlock []uint16, stdout, stderr windows.Handle, extraFlags uint32) (windows.ProcessInformation, error) {
+	cmdLine := `"` + comspec() + `" ` + cmdArgs
+	cmdLine16, err := windows.UTF16PtrFromString(cmdLine)
+	if err != nil {
+		return windows.ProcessInformation{}, err
+	}
+	var wd16 *uint16
+	if workDir != "" {
+		wd16, err = windows.UTF16PtrFromString(workDir)
+		if err != nil {
+			return windows.ProcessInformation{}, err
+		}
+	}
+	nul, err := openInheritableNUL()
+	if err != nil {
+		return windows.ProcessInformation{}, err
+	}
+	defer windows.CloseHandle(nul)
+	if stdout != 0 {
+		if err := makeInheritable(stdout); err != nil {
+			return windows.ProcessInformation{}, err
+		}
+	} else {
+		stdout = nul
+	}
+	if stderr != 0 {
+		if err := makeInheritable(stderr); err != nil {
+			return windows.ProcessInformation{}, err
+		}
+	} else {
+		stderr = nul
+	}
+	var si windows.StartupInfo
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Flags = windows.STARTF_USESHOWWINDOW | windows.STARTF_USESTDHANDLES
+	si.ShowWindow = windows.SW_HIDE
+	si.StdInput = nul
+	si.StdOutput = stdout
+	si.StdErr = stderr
+	var env *uint16
+	if len(envBlock) > 0 {
+		env = &envBlock[0]
+	}
+	var pi windows.ProcessInformation
+	flags := uint32(createNoWindow|createUnicodeEnv) | extraFlags
+	err = windows.CreateProcess(nil, cmdLine16, nil, nil, true, flags, env, wd16, &si, &pi)
+	runtime.KeepAlive(envBlock)
+	if err != nil {
+		return windows.ProcessInformation{}, err
+	}
+	return pi, nil
 }
 
 func ProcessAlive(pid int) bool {
@@ -127,16 +156,8 @@ func isProcessInJob(process, job windows.Handle, result *int32) error {
 }
 
 // RunHiddenCapture runs hidden cmd.exe with args (the `/d /c ...` portion) and captures stdout+stderr.
-func RunHiddenCapture(cmdArgs, workDir string) ([]byte, int, error) {
-	cmdLine := `"` + comspec() + `" ` + cmdArgs
-	cmdLine16, err := windows.UTF16PtrFromString(cmdLine)
-	if err != nil {
-		return nil, -1, err
-	}
-	var wd16 *uint16
-	if workDir != "" {
-		wd16, _ = windows.UTF16PtrFromString(workDir)
-	}
+// envBlock nil inherits the parent environment.
+func RunHiddenCapture(cmdArgs, workDir string, envBlock []uint16) ([]byte, int, error) {
 	var sa windows.SecurityAttributes
 	sa.Length = uint32(unsafe.Sizeof(sa))
 	sa.InheritHandle = 1
@@ -151,25 +172,8 @@ func RunHiddenCapture(cmdArgs, workDir string) ([]byte, int, error) {
 		return nil, -1, err
 	}
 	readFile := os.NewFile(uintptr(rd), "r")
-	writeHandle := wr
-	nul, err := openInheritableNUL()
-	if err != nil {
-		readFile.Close()
-		windows.CloseHandle(writeHandle)
-		return nil, -1, err
-	}
-	defer windows.CloseHandle(nul)
-	var si windows.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
-	si.Flags = windows.STARTF_USESHOWWINDOW | windows.STARTF_USESTDHANDLES
-	si.ShowWindow = windows.SW_HIDE
-	si.StdOutput = writeHandle
-	si.StdErr = writeHandle
-	si.StdInput = nul
-	var pi windows.ProcessInformation
-	flags := uint32(createNoWindow | createUnicodeEnv)
-	err = windows.CreateProcess(nil, cmdLine16, nil, nil, true, flags, nil, wd16, &si, &pi)
-	windows.CloseHandle(writeHandle)
+	pi, err := startHiddenProcess(cmdArgs, workDir, envBlock, wr, wr, 0)
+	windows.CloseHandle(wr)
 	if err != nil {
 		readFile.Close()
 		return nil, -1, err

@@ -18,7 +18,7 @@ import (
 )
 
 func main() {
-	mtx, ok := winutil.TrySingleInstance("T3ServeTray")
+	mtx, ok := winutil.TryTrayInstance()
 	if !ok {
 		os.Exit(0)
 	}
@@ -29,11 +29,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "supervisor: %v\n", err)
 		os.Exit(1)
 	}
+	sup.LogTrayStart()
 	defer sup.CloseLogs()
 	sup.CheckStartupOwnership()
 	sup.StartLoop()
 
 	systray.Run(func() { onReady(sup) }, func() {
+		sup.LogTrayExit("onExit")
 		sup.StopOwned()
 	})
 }
@@ -96,6 +98,7 @@ func onReady(sup *supervisor.Supervisor) {
 		}
 	})
 	go menuLoop(mExit, func() {
+		sup.LogTrayExit("exit")
 		sup.StopOwned()
 		systray.Quit()
 	})

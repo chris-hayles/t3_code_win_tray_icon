@@ -10,8 +10,6 @@ import (
 
 type DesktopSettings struct {
 	LocalEnvironmentEnabled *bool `json:"localEnvironmentEnabled"`
-	// Other keys are preserved via raw merge.
-	raw map[string]json.RawMessage
 }
 
 // MergeDisableLocalEnvironment reads path, sets localEnvironmentEnabled to false, preserves other keys.

@@ -4,7 +4,8 @@ Per-user Windows tray app that keeps a loopback `t3 serve` process running at `1
 
 ## What it does
 
-- On startup, runs `t3.cmd serve --host 127.0.0.1` under hidden `cmd.exe`, with automatic restart and exponential backoff. Restarts pause while a T3 Code updater/installer is running, while `~\.t3\runtime\desktop-update-restart` was touched recently, while the desktop relaunches with `--updated`, or while `t3.cmd` points at a missing desktop exe (open T3 Code once to refresh the shim).
+- **Restart server**, the first start, and each automatic restart pass `t3 serve` the current user and system environment variables from the registry. The server also receives the tray process's own `USERPROFILE`, and its `T3CODE_HOME` when that variable is set on the tray process. Other variables injected only into the tray's launch environment stay with the tray.
+- On startup, runs `t3.cmd serve --host 127.0.0.1` under hidden `cmd.exe`, with automatic restart and exponential backoff. Restarts pause for a T3 Code update. A valid `~\.t3\runtime\desktop-update-in-progress` marker opens an update window. The tray stops its server, then starts it again after a T3 Code main process created at or after that marker's start time has shown up and 5 seconds have passed with no installer process. The window closes 10 minutes after the marker's start time. When that file is absent, a `desktop-update-restart` marker touched within the last 60 seconds pauses restarts, and so does a T3 Code main process created less than 30 seconds ago that carries `--updated`. A running updater or installer, or a `t3.cmd` that points at a missing desktop exe, also pauses restarts. Open T3 Code once to refresh the shim.
 - Tray menu: status, **Open T3 Code**, **Copy pairing link**, **Use this server in T3 Code…** (shown only while the desktop local environment is on; this is the only action that edits desktop settings), restart (when this tray owns the server), open logs, **Run at startup**, and **Exit**.
 - Logs live in `%LOCALAPPDATA%\T3ServeTray\` (`t3-serve.log` rolls at 5 MiB; supervisor log is separate). Pairing tokens/URLs are not written to logs.
 
@@ -27,7 +28,7 @@ The NSIS installer does **not** change T3 Code settings. The tray icon is the T3
 
 ## Install
 
-Build `dist\T3ServeTray-setup.exe`, then run it. The setup is per-user and does not ask for administrator rights. It installs to `%LOCALAPPDATA%\Programs\T3ServeTray`, adds a Startup shortcut, and leaves `%LOCALAPPDATA%\T3ServeTray` logs and `~\.t3` in place on uninstall.
+Build `dist\T3ServeTray-setup.exe`, then run it. The setup is per-user and does not ask for administrator rights. It installs to `%LOCALAPPDATA%\Programs\T3ServeTray`, adds a Startup shortcut, and leaves `%LOCALAPPDATA%\T3ServeTray` logs and `~\.t3` in place on uninstall. To upgrade, run the new setup with the tray still running. Setup closes the tray installed in that folder, which stops the server it started, replaces the exe, and starts the tray again. Uninstall also closes the tray first.
 
 ## Build
 
