@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -80,6 +81,8 @@ type Supervisor struct {
 
 	// freshEnv overrides the registry environment read in tests.
 	freshEnv func(overlay map[string]string) ([]string, error)
+
+	exitOnce sync.Once
 }
 
 // loopHooks replaces the process-touching steps of the restart loop in tests.
@@ -136,6 +139,48 @@ func (s *Supervisor) writeSup(msg string) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, "%s %s\n", time.Now().Format(time.RFC3339), msg)
+}
+
+// LogTrayStart records the tray process. The version is the main module
+// version when the build set one. A development build omits it.
+func (s *Supervisor) LogTrayStart() {
+	info, _ := debug.ReadBuildInfo()
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "(unavailable)"
+	}
+	s.writeSup(formatTrayStart(os.Getpid(), exe, versionFromBuildInfo(info)))
+}
+
+// LogTrayExit records why the tray is leaving. The first call wins, so the
+// Exit item and the systray onExit callback do not write two lines.
+func (s *Supervisor) LogTrayExit(reason string) {
+	s.exitOnce.Do(func() {
+		s.writeSup(formatTrayExit(reason))
+	})
+}
+
+func formatTrayStart(pid int, exe, version string) string {
+	line := fmt.Sprintf("tray start pid=%d exe=%s", pid, exe)
+	if version != "" {
+		line += " version=" + version
+	}
+	return line
+}
+
+func formatTrayExit(reason string) string {
+	return "tray exit (" + reason + ")"
+}
+
+func versionFromBuildInfo(info *debug.BuildInfo) string {
+	if info == nil {
+		return ""
+	}
+	v := info.Main.Version
+	if v == "" || v == "(devel)" {
+		return ""
+	}
+	return v
 }
 
 // IsOwnedPID reports whether pid belongs to the job this tray started.
