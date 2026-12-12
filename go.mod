@@ -2,6 +2,8 @@ module t3tray
 
 go 1.22
 
+toolchain go1.22.12
+
 require (
 	github.com/getlantern/systray v1.2.2
 	github.com/go-ole/go-ole v1.3.0
