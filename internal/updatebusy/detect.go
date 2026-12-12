@@ -103,6 +103,9 @@ func (d *Detector) Busy() (bool, string) {
 		return true, reason
 	}
 	if d.inProgressAbsent() {
+		// A scan above may have moved the clock. Read it again before storing
+		// the restart-marker pause or judging --updated process age.
+		now = d.now()
 		if reason := d.restartMarkerBusy(now); reason != "" {
 			return true, reason
 		}
@@ -150,11 +153,15 @@ func (d *Detector) pollWindow(now time.Time, snap *procSnap) (bool, string) {
 		}
 		return false, ""
 	}
+	procs := d.procs(snap)
+	// List can take seconds. The installer sighting is the clock after it
+	// returns, so the 5s quiet period starts at that observation.
+	seen := d.now()
 	desktop := d.desktopExe()
 	installer := ""
-	for _, p := range d.procs(snap) {
+	for _, p := range procs {
 		if name, ok := installerDisplay(p, d.localAppData()); ok {
-			d.lastInstaller = now
+			d.lastInstaller = seen
 			if installer == "" {
 				installer = name
 			}
@@ -170,7 +177,7 @@ func (d *Detector) pollWindow(now time.Time, snap *procSnap) (bool, string) {
 			d.mainSeen = true
 		}
 	}
-	if d.mainSeen && d.installerQuiet(now) {
+	if d.mainSeen && d.installerQuiet(seen) {
 		d.windowOpen = false
 		return false, ""
 	}
@@ -200,6 +207,65 @@ func (d *Detector) procs(snap *procSnap) []Proc {
 	snap.done = true
 	snap.procs = d.scan()
 	return snap.procs
+}
+
+// procReader is the process snapshot surface.
+// list reads pids, names, exe paths, and command lines. It does not call
+// CreateTime. creation reads CreateTime for one pid.
+type procReader struct {
+	Pids       func() ([]int32, error)
+	Name       func(pid int32) (string, error)
+	Exe        func(pid int32) (string, error)
+	Cmdline    func(pid int32) (string, error)
+	CreateTime func(pid int32) (int64, error)
+}
+
+func (r procReader) list() ([]Proc, error) {
+	if r.Pids == nil {
+		return nil, nil
+	}
+	pids, err := r.Pids()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Proc, 0, len(pids))
+	for _, pid := range pids {
+		item := Proc{PID: pid}
+		if r.Name != nil {
+			if name, err := r.Name(pid); err == nil {
+				item.Name = name
+			}
+		}
+		if r.Exe != nil {
+			if exe, err := r.Exe(pid); err == nil {
+				item.ExePath = exe
+			}
+		}
+		if r.Cmdline != nil {
+			if cmd, err := r.Cmdline(pid); err == nil {
+				item.CmdLine = cmd
+			}
+		}
+		if item.Name == "" && item.ExePath == "" && item.CmdLine == "" {
+			continue
+		}
+		if strings.TrimSpace(item.Name) == "" && strings.TrimSpace(item.ExePath) == "" {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func (r procReader) creation(pid int32) (time.Time, bool) {
+	if pid <= 0 || r.CreateTime == nil {
+		return time.Time{}, false
+	}
+	ms, err := r.CreateTime(pid)
+	if err != nil || ms <= 0 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(ms), true
 }
 
 func (d *Detector) scan() []Proc {

@@ -494,6 +494,138 @@ func TestBusy_SlowScanIsLogged(t *testing.T) {
 	}
 }
 
+func TestWindow_SlowScanKeepsInstallerQuiet(t *testing.T) {
+	home := t.TempDir()
+	cmd, exe := writeDesktopCmd(t, home)
+	local := t.TempDir()
+	base := time.UnixMilli(1_700_000_000_000)
+	writeInProgress(t, home, base, base.Add(5*time.Minute))
+	now := base
+	scans := 0
+	d := &Detector{
+		Now:   func() time.Time { return now },
+		Paths: Paths{UserProfile: home, LocalAppData: local, T3Cmd: cmd},
+		List: func() ([]Proc, error) {
+			scans++
+			if scans == 1 {
+				now = now.Add(10 * time.Second)
+				return []Proc{
+					mainProc(exe, 3, base),
+					{Name: "installer.exe", ExePath: filepath.Join(local, "t3code-updater", "installer.exe")},
+				}, nil
+			}
+			return []Proc{mainProc(exe, 3, base)}, nil
+		},
+	}
+	if busy, reason := d.Busy(); !busy {
+		t.Fatalf("slow installer scan closed the window inside the sighting poll, reason=%q", reason)
+	}
+	post := base.Add(10 * time.Second)
+	if !now.Equal(post) {
+		t.Fatalf("clock after scan = %s, want %s", now.Sub(base), post.Sub(base))
+	}
+	now = post.Add(5*time.Second - time.Millisecond)
+	if busy, _ := d.Busy(); !busy {
+		t.Fatal("window closed before 5s after the post-scan sighting")
+	}
+	now = post.Add(5 * time.Second)
+	if busy, reason := d.Busy(); busy {
+		t.Fatalf("window still open 5s after the post-scan sighting, reason=%q", reason)
+	}
+}
+
+func TestBusy_SlowScanUsesPostScanClockForRestartMarker(t *testing.T) {
+	home := t.TempDir()
+	base := time.UnixMilli(1_700_000_000_000)
+	// 55s old at the start of the poll. A 10s scan puts it outside the 60s grace.
+	writeRestartMarker(t, home, base.Add(-55*time.Second))
+	now := base
+	d := &Detector{
+		Now:   func() time.Time { return now },
+		Paths: Paths{LocalAppData: t.TempDir(), UserProfile: home},
+		List: func() ([]Proc, error) {
+			now = now.Add(10 * time.Second)
+			return nil, nil
+		},
+	}
+	if busy, reason := d.Busy(); busy {
+		t.Fatalf("restart marker pause used the pre-scan clock, reason=%q", reason)
+	}
+}
+
+func TestBusy_SlowScanUsesPostScanClockForUpdatedGrace(t *testing.T) {
+	home := t.TempDir()
+	cmd, exe := writeDesktopCmd(t, home)
+	base := time.UnixMilli(1_700_000_000_000)
+	now := base
+	d := &Detector{
+		Now:   func() time.Time { return now },
+		Paths: Paths{UserProfile: home, LocalAppData: t.TempDir(), T3Cmd: cmd},
+		List: func() ([]Proc, error) {
+			now = now.Add(10 * time.Second)
+			return []Proc{mainProc(exe, 4, base.Add(-25*time.Second))}, nil
+		},
+	}
+	if busy, reason := d.Busy(); busy {
+		t.Fatalf("--updated grace used the pre-scan clock, reason=%q", reason)
+	}
+}
+
+func TestListSkipsCreateTimeUntilAsked(t *testing.T) {
+	var creates int
+	src := procReader{
+		Pids:    func() ([]int32, error) { return []int32{4, 8, 12}, nil },
+		Name:    func(pid int32) (string, error) { return fmt.Sprintf("p%d.exe", pid), nil },
+		Exe:     func(pid int32) (string, error) { return fmt.Sprintf(`C:\p%d.exe`, pid), nil },
+		Cmdline: func(int32) (string, error) { return "x", nil },
+		CreateTime: func(int32) (int64, error) {
+			creates++
+			return 1_700_000_000_000, nil
+		},
+	}
+	procs, err := src.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creates != 0 {
+		t.Fatalf("list read create time %d times, want 0", creates)
+	}
+	if len(procs) != 3 || procs[1].PID != 8 || procs[1].Name != "p8.exe" || procs[1].ExePath != `C:\p8.exe` {
+		t.Fatalf("procs = %+v", procs)
+	}
+	for _, p := range procs {
+		if p.HasCreateTime || !p.CreateTime.IsZero() {
+			t.Fatalf("list populated create time: %+v", p)
+		}
+	}
+	ct, ok := src.creation(8)
+	if !ok || !ct.Equal(time.UnixMilli(1_700_000_000_000)) {
+		t.Fatalf("creation = %v ok=%v", ct, ok)
+	}
+	if creates != 1 {
+		t.Fatalf("create-time lookups = %d, want 1", creates)
+	}
+	if _, ok := src.creation(0); ok || creates != 1 {
+		t.Fatalf("pid 0 queried create time, creates=%d ok=%v", creates, ok)
+	}
+
+	dropped := procReader{
+		Pids:    func() ([]int32, error) { return []int32{1}, nil },
+		Cmdline: func(int32) (string, error) { return "only-cmd", nil },
+		CreateTime: func(int32) (int64, error) {
+			creates++
+			return 1, nil
+		},
+	}
+	got, err := dropped.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 || creates != 1 {
+		t.Fatalf("blank name and exe still listed or counted create time: %+v creates=%d", got, creates)
+	}
+}
+
 func TestUpdatedGraceDoesNotExtendClosedWindow(t *testing.T) {
 	home := t.TempDir()
 	cmd, exe := writeDesktopCmd(t, home)

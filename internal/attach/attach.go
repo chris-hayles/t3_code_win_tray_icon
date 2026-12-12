@@ -3,6 +3,7 @@
 package attach
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -45,9 +46,8 @@ func RunAttachFlow(sup *supervisor.Supervisor) error {
 	}
 	if desktopServerPID > 0 {
 		if err := waitForPIDExit(desktopServerPID, 20*time.Second); err != nil {
-			msg := "The desktop server is still running; not changing settings."
-			winutil.MessageBoxOK("T3 Serve Tray", msg)
-			return fmt.Errorf(msg)
+			winutil.MessageBoxOK("T3 Serve Tray", "The desktop server is still running; not changing settings.")
+			return errors.New("desktop server is still running; not changing settings")
 		}
 	}
 	if st, _, _ := ownership.ClassifyFile(paths.ServerRuntimeJSON(), winutil.ProcessAlive, sup.IsOwnedPID); st == ownership.Foreign {

@@ -59,6 +59,22 @@ func TestTerminateAndWait_DrainsPing(t *testing.T) {
 	}
 	defer windows.CloseHandle(proc)
 
+	deadline := time.Now().Add(5 * time.Second)
+	var active uint32
+	for {
+		active, err = job.activeProcesses()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if active >= 2 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("ActiveProcesses = %d, want the cmd wrapper and ping", active)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
 	start := time.Now()
 	drained, err := job.TerminateAndWait(5 * time.Second)
 	elapsed := time.Since(start)
@@ -70,5 +86,12 @@ func TestTerminateAndWait_DrainsPing(t *testing.T) {
 	}
 	if elapsed >= 5*time.Second {
 		t.Fatalf("drain took %s, want under 5s", elapsed)
+	}
+	left, err := job.activeProcesses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("ActiveProcesses = %d after drain, want 0", left)
 	}
 }

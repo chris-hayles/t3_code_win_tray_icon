@@ -37,7 +37,6 @@ type fakeJob struct {
 	mu         sync.Mutex
 	active     int
 	owns       bool
-	delay      time.Duration
 	wait       <-chan struct{}
 	entered    chan struct{}
 	once       sync.Once
@@ -54,9 +53,6 @@ func (f *fakeJob) TerminateAndWait(time.Duration) (bool, error) {
 	}
 	if f.wait != nil {
 		<-f.wait
-	}
-	if f.delay > 0 {
-		time.Sleep(f.delay)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -334,6 +330,9 @@ func TestRestartOwned_DrainsWithoutForeign(t *testing.T) {
 	var sawRunning atomic.Bool
 	var sawForeign atomic.Bool
 	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseDrain := func() { releaseOnce.Do(func() { close(release) }) }
 	running := make(chan struct{})
 	restarted := make(chan struct{})
 	loopDone := make(chan struct{})
@@ -352,7 +351,7 @@ func TestRestartOwned_DrainsWithoutForeign(t *testing.T) {
 			n := starts.Add(1)
 			fj := &fakeJob{ok: true, active: 1, owns: true, generation: int(n)}
 			if n == 1 {
-				fj.delay = 2 * time.Second
+				fj.wait = release
 				fj.entered = entered
 				current.Store(fj)
 				s.mu.Lock()
@@ -405,13 +404,13 @@ func TestRestartOwned_DrainsWithoutForeign(t *testing.T) {
 	sampled := make(chan struct{})
 	go func() {
 		defer close(sampled)
+		defer releaseDrain()
 		select {
 		case <-entered:
 		case <-time.After(3 * time.Second):
 			return
 		}
-		deadline := time.Now().Add(1500 * time.Millisecond)
-		for time.Now().Before(deadline) {
+		for i := 0; i < 50; i++ {
 			st, label := s.CurrentStatus()
 			if st == StatusForeignOwner {
 				sawForeign.Store(true)
@@ -419,7 +418,6 @@ func TestRestartOwned_DrainsWithoutForeign(t *testing.T) {
 			if st == StatusRunning && label == "Running on 127.0.0.1:9" {
 				sawRunning.Store(true)
 			}
-			time.Sleep(20 * time.Millisecond)
 		}
 	}()
 

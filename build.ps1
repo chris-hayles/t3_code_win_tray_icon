@@ -16,6 +16,24 @@ function Invoke-Native {
 
 Invoke-Native "go mod tidy" { go mod tidy }
 Invoke-Native "go vet" { go vet ./... }
+# v0.5.1 is the latest staticcheck release whose go.mod still builds with Go 1.22.
+# -buildvcs=false keeps go list from failing when git rejects the repo owner. The linter does not stamp a binary.
+Invoke-Native "staticcheck" {
+  $prevGoFlags = $env:GOFLAGS
+  if ([string]::IsNullOrEmpty($prevGoFlags)) {
+    $env:GOFLAGS = "-buildvcs=false"
+  } else {
+    $env:GOFLAGS = "$prevGoFlags -buildvcs=false"
+  }
+  go run honnef.co/go/tools/cmd/staticcheck@v0.5.1 ./...
+  $code = $LASTEXITCODE
+  if ($null -eq $prevGoFlags) {
+    Remove-Item Env:GOFLAGS -ErrorAction SilentlyContinue
+  } else {
+    $env:GOFLAGS = $prevGoFlags
+  }
+  $global:LASTEXITCODE = $code
+}
 Invoke-Native "go test" { go test ./... }
 
 New-Item -ItemType Directory -Force -Path dist | Out-Null
